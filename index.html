@@ -2424,9 +2424,8 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
             '<input type="search" class="searchbar__input" data-c="q" placeholder="옷 이름, 브랜드, 색상, 위치, 메모 검색" autocomplete="off">' +
             '<button type="button" class="icon-btn" data-c="qclear" aria-label="검색어 지우기" hidden>✕</button>' +
           '</div>' +
-          '<div class="chips chips--x" data-c="cats" role="tablist" aria-label="종류 필터"></div>' +
           '<div class="listbar">' +
-            '<span class="listbar__count" data-c="count"></span>' +
+            '<button type="button" class="chip is-on" data-c="cat-open" aria-label="옷 종류 선택"></button>' +
             '<div class="listbar__right">' +
               '<div class="seg seg--sm" data-c="cols-wrap" role="group" aria-label="한 줄 개수">' +
                 '<button type="button" class="seg__btn" data-c="cols" data-n="2">2열</button>' +
@@ -2464,11 +2463,9 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     });
 
     root.addEventListener('click', function (e) {
-      var catBtn = e.target.closest('[data-cat]');
-      if (catBtn) {
-        state.cat = catBtn.dataset.cat;
-        renderCats();
-        renderList();
+      var catOpen = e.target.closest('[data-c="cat-open"]');
+      if (catOpen) {
+        openCatPicker();
         return;
       }
       var cBtn = e.target.closest('[data-c="cols"]');
@@ -2549,8 +2546,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     box.innerHTML = html;
   }
 
-  function renderCats() {
-    var box = root.querySelector('[data-c="cats"]');
+  function getCatChips() {
     var items = App.items || [];
     var counts = {};
     var favCount = 0;
@@ -2569,12 +2565,35 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     Object.keys(counts).forEach(function (c) {
       if (cats.indexOf(c) < 0) chips.push({ k: c, label: c, n: counts[c] });
     });
+    return chips;
+  }
 
-    box.innerHTML = chips.map(function (c) {
-      return '<button type="button" class="chip' + (state.cat === c.k ? ' is-on' : '') + '" data-cat="' + esc(c.k) + '">' +
-        esc(c.label) + '<span class="chip__n">' + c.n + '</span>' +
-      '</button>';
-    }).join('');
+  function renderCats() {
+    var btn = root.querySelector('[data-c="cat-open"]');
+    if (!btn) return;
+    var chips = getCatChips();
+    var cur = chips.find(function (c) { return c.k === state.cat; }) || chips[0];
+    btn.innerHTML = esc(cur.label) + '<span class="chip__n">' + cur.n + '</span> <span style="font-size:11px;opacity:.7">▾</span>';
+  }
+
+  function openCatPicker() {
+    var chips = getCatChips();
+    var sh = UI.sheet({
+      title: '옷 종류 선택',
+      content: '<div class="chips" data-cp="box">' + chips.map(function (c) {
+        return '<button type="button" class="chip' + (state.cat === c.k ? ' is-on' : '') + '" data-cat="' + esc(c.k) + '">' +
+          esc(c.label) + '<span class="chip__n">' + c.n + '</span>' +
+        '</button>';
+      }).join('') + '</div>'
+    });
+    sh.body.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-cat]');
+      if (!b) return;
+      state.cat = b.dataset.cat;
+      renderCats();
+      renderList();
+      sh.close(false);
+    });
   }
 
   function renderViewToggle() {
@@ -2591,8 +2610,6 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
   function renderList() {
     var list = filtered();
     var box = root.querySelector('[data-c="list"]');
-    var countEl = root.querySelector('[data-c="count"]');
-    countEl.textContent = (state.q || state.cat !== 'ALL') ? '검색 결과 ' + list.length + '벌' : '총 ' + list.length + '벌';
 
     if (!App.items || !App.items.length) {
       box.innerHTML =
