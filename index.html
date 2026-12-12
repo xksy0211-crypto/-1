@@ -4488,11 +4488,21 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
         });
       }
       return res.json().then(function (j) {
-        if (!j.content && j.download_url) {
-          /* 1MB 초과 파일은 download_url 로 받기 */
-          return fetch(j.download_url, { headers: { 'Authorization': 'Bearer ' + cfg.token.trim() }, cache: 'no-store' })
-            .then(function (r2) { return r2.text(); })
-            .then(function (txt) { return { sha: j.sha, data: JSON.parse(txt) }; });
+        if (!j.content && j.sha) {
+          /* 1MB 초과 파일은 CORS가 허용되는 Git Blobs API(최대 100MB)로 받기 */
+          var blobUrl = 'https://api.github.com/repos/' + cfg.repo.trim().replace(/^\/+|\/+$/g, '') + '/git/blobs/' + j.sha;
+          return fetch(blobUrl, {
+            headers: {
+              'Authorization': 'Bearer ' + cfg.token.trim(),
+              'Accept': 'application/vnd.github.raw+json'
+            },
+            cache: 'no-store'
+          }).then(function (r2) {
+            if (!r2.ok) throw new Error('대용량 데이터 받기 실패 (' + r2.status + ')');
+            return r2.text();
+          }).then(function (txt) {
+            return { sha: j.sha, data: txt ? JSON.parse(txt) : null };
+          });
         }
         var txt = fromBase64(j.content || '');
         return { sha: j.sha, data: txt ? JSON.parse(txt) : null };
