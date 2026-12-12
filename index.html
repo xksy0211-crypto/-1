@@ -4478,7 +4478,10 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
   function fetchRemote(cfg) {
     return fetch(apiUrl(cfg.repo) + '?t=' + Date.now(), {
       method: 'GET',
-      headers: headers(cfg.token),
+      headers: {
+        'Authorization': 'Bearer ' + cfg.token.trim(),
+        'Accept': 'application/vnd.github+json'
+      },
       cache: 'no-store'
     }).then(function (res) {
       if (res.status === 404) return { sha: null, data: null };
@@ -4873,7 +4876,8 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
           '<button type="button" class="btn btn--danger btn--block" data-s="wipe">전체 삭제</button>' +
         '</section>' +
 
-        '<p class="app-foot">내 옷장 · 서버 없이 기기(IndexedDB)에만 저장됩니다</p>';
+        '<p class="app-foot">내 옷장 v4 · 서버 없이 기기(IndexedDB)에만 저장됩니다</p>' +
+        '<div style="text-align:center;margin-top:8px"><button type="button" class="btn btn--ghost btn--sm" data-s="reload-app">앱 최신버전 새로고침</button></div>';
     });
   }
 
@@ -5014,6 +5018,14 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       case 'loc-ren': renameLoc(Number(b.dataset.i)); break;
       case 'loc-del': deleteLoc(Number(b.dataset.i)); break;
       case 'wipe': wipe(); break;
+      case 'reload-app':
+        if (window.caches) {
+          caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); })
+            .finally(function () { location.reload(true); });
+        } else {
+          location.reload(true);
+        }
+        break;
     }
   }
 
