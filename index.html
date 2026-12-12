@@ -4423,15 +4423,15 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
   };
 })();
 
-/* 내 옷장 — GitHub 비공개 저장소 자동 동기화
- *  - 설정(repo, token, auto)은 기기 IndexedDB meta.syncConfig 에만 저장 (localStorage 미사용)
- *  - data.json 파일 1개로 items / outfits / meta / deleted(삭제 기록) 를 양방향 병합 동기화
+/* 내 옷장 — GitHub 비공개 저장소 자동 동기화 (v5: 대용량 사진 분리 저장)
+ *  - data.json : 가벼운 목록 + 썸네일(thumb) + 메타 + 삭제기록
+ *  - photos/{id}.txt : 큰 원본 사진(img/photo)은 개별 파일로 변경분만 업로드 (용량 제한 해결)
  */
 (function () {
   'use strict';
 
   var FILE_PATH = 'data.json';
-  var LOCAL_META = { device: 1, lastBackupAt: 1, lastBackupKind: 1, viewMode: 1, installDismissed: 1, syncConfig: 1, deleted: 1 };
+  var LOCAL_META = { device: 1, lastBackupAt: 1, lastBackupKind: 1, viewMode: 1, gridCols: 1, sortMode: 1, installDismissed: 1, syncConfig: 1, deleted: 1, uploadedPhotos: 1 };
   var syncing = false;
   var pushTimer = null;
 
@@ -4445,7 +4445,6 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     return !!(cfg && cfg.repo && cfg.token);
   }
 
-  /* UTF-8 문자열 ↔ Base64 */
   function toBase64(str) {
     var bytes = new TextEncoder().encode(str);
     var bin = '';
@@ -4463,28 +4462,21 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     return new TextDecoder().decode(bytes);
   }
 
-  function apiUrl(repo) {
-    return 'https://api.github.com/repos/' + repo.trim().replace(/^\/+|\/+$/g, '') + '/contents/' + FILE_PATH;
+  function repoPath(cfg) {
+    return cfg.repo.trim().replace(/^\/+|\/+$/g, '');
   }
 
-  function headers(token) {
-    return {
-      'Authorization': 'Bearer ' + token.trim(),
-      'Accept': 'application/vnd.github+json',
-      'Content-Type': 'application/json'
-    };
+  function apiUrl(cfg, path) {
+    return 'https://api.github.com/repos/' + repoPath(cfg) + '/contents/' + path;
   }
 
-  function fetchRemote(cfg) {
-    return fetch(apiUrl(cfg.repo) + '?t=' + Date.now(), {
+  function getFile(cfg, path) {
+    return fetch(apiUrl(cfg, path) + '?t=' + Date.now(), {
       method: 'GET',
-      headers: {
-        'Authorization': 'Bearer ' + cfg.token.trim(),
-        'Accept': 'application/vnd.github+json'
-      },
+      headers: { 'Authorization': 'Bearer ' + cfg.token.trim(), 'Accept': 'application/vnd.github+json' },
       cache: 'no-store'
     }).then(function (res) {
-      if (res.status === 404) return { sha: null, data: null };
+      if (res.status === 404) return { sha: null, text: null };
       if (!res.ok) {
         return res.json().catch(function () { return {}; }).then(function (j) {
           throw new Error('GitHub 오류 (' + res.status + '): ' + (j.message || '권한이나 저장소 이름을 확인해 주세요.'));
@@ -4492,44 +4484,118 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       }
       return res.json().then(function (j) {
         if (!j.content && j.sha) {
-          /* 1MB 초과 파일은 CORS가 허용되는 Git Blobs API(최대 100MB)로 받기 */
-          var blobUrl = 'https://api.github.com/repos/' + cfg.repo.trim().replace(/^\/+|\/+$/g, '') + '/git/blobs/' + j.sha;
+          var blobUrl = 'https://api.github.com/repos/' + repoPath(cfg) + '/git/blobs/' + j.sha;
           return fetch(blobUrl, {
-            headers: {
-              'Authorization': 'Bearer ' + cfg.token.trim(),
-              'Accept': 'application/vnd.github.raw+json'
-            },
+            headers: { 'Authorization': 'Bearer ' + cfg.token.trim(), 'Accept': 'application/vnd.github.raw+json' },
             cache: 'no-store'
           }).then(function (r2) {
             if (!r2.ok) throw new Error('대용량 데이터 받기 실패 (' + r2.status + ')');
             return r2.text();
-          }).then(function (txt) {
-            return { sha: j.sha, data: txt ? JSON.parse(txt) : null };
-          });
+          }).then(function (txt) { return { sha: j.sha, text: txt }; });
         }
-        var txt = fromBase64(j.content || '');
-        return { sha: j.sha, data: txt ? JSON.parse(txt) : null };
+        return { sha: j.sha, text: fromBase64(j.content || '') };
       });
     });
   }
 
-  function putRemote(cfg, payload, sha) {
-    var body = {
-      message: 'sync ' + ((App.meta && App.meta.device) || 'device') + ' ' + new Date().toISOString().slice(0, 16),
-      content: toBase64(JSON.stringify(payload))
-    };
+  function putFile(cfg, path, text, sha, msg) {
+    var body = { message: msg || ('sync ' + path), content: toBase64(text) };
     if (sha) body.sha = sha;
-    return fetch(apiUrl(cfg.repo), {
+    return fetch(apiUrl(cfg, path), {
       method: 'PUT',
-      headers: headers(cfg.token),
+      headers: {
+        'Authorization': 'Bearer ' + cfg.token.trim(),
+        'Accept': 'application/vnd.github+json',
+        'Content-Type': 'application/json'
+      },
       body: JSON.stringify(body)
     }).then(function (res) {
       if (!res.ok) {
         return res.json().catch(function () { return {}; }).then(function (j) {
-          throw new Error('업로드 실패 (' + res.status + '): ' + (j.message || '저장소 권한(Contents: Read and write)을 확인해 주세요.'));
+          throw new Error('업로드 실패 (' + res.status + '): ' + (j.message || path));
         });
       }
       return res.json();
+    });
+  }
+
+  function fetchRemote(cfg) {
+    return getFile(cfg, FILE_PATH).then(function (r) {
+      return { sha: r.sha, data: r.text ? JSON.parse(r.text) : null };
+    });
+  }
+
+  /* 개별 원본 사진 업로드 (변경된 항목만) */
+  function uploadPendingPhotos(cfg, items, outfits, uploadedMap) {
+    var map = Object.assign({}, uploadedMap || {});
+    var queue = [];
+    items.forEach(function (it) {
+      if (!it.img) return;
+      var ver = it.updatedAt || it.createdAt || 1;
+      if (map[it.id] !== ver) queue.push({ id: it.id, data: it.img, ver: ver });
+    });
+    outfits.forEach(function (o) {
+      if (!o.photo) return;
+      var ver = o.updatedAt || o.createdAt || 1;
+      if (map[o.id] !== ver) queue.push({ id: o.id, data: o.photo, ver: ver });
+    });
+    if (!queue.length) return Promise.resolve(map);
+
+    var chain = Promise.resolve();
+    queue.forEach(function (q) {
+      chain = chain.then(function () {
+        var p = 'photos/' + q.id + '.txt';
+        return getFile(cfg, p).then(function (ex) {
+          return putFile(cfg, p, q.data, ex.sha, 'photo ' + q.id);
+        }).then(function () {
+          map[q.id] = q.ver;
+        }).catch(function () { /* 개별 실패는 다음 동기화 때 재시도 */ });
+      });
+    });
+    return chain.then(function () {
+      return DB.setMeta('uploadedPhotos', map).then(function () { return map; });
+    });
+  }
+
+  /* 원격에 hasPhoto=true 인데 로컬에 img 가 없는 항목의 원본 사진 내려받기 */
+  function downloadMissingPhotos(cfg, remoteItems, remoteOutfits) {
+    return Promise.all([DB.getAll('items'), DB.getAll('outfits')]).then(function (res) {
+      var lItems = {};
+      (res[0] || []).forEach(function (x) { lItems[x.id] = x; });
+      var lOutfits = {};
+      (res[1] || []).forEach(function (x) { lOutfits[x.id] = x; });
+
+      var tasks = [];
+      (remoteItems || []).forEach(function (rit) {
+        if (!rit || !rit.id || !rit.hasPhoto) return;
+        var lit = lItems[rit.id];
+        if (lit && (!lit.img || (rit.photoVer && lit.photoVer !== rit.photoVer))) {
+          tasks.push({ store: 'items', rec: lit, field: 'img', photoVer: rit.photoVer || rit.updatedAt || 1 });
+        }
+      });
+      (remoteOutfits || []).forEach(function (ro) {
+        if (!ro || !ro.id || !ro.hasPhoto) return;
+        var lo = lOutfits[ro.id];
+        if (lo && (!lo.photo || (ro.photoVer && lo.photoVer !== ro.photoVer))) {
+          tasks.push({ store: 'outfits', rec: lo, field: 'photo', photoVer: ro.photoVer || ro.updatedAt || 1 });
+        }
+      });
+      if (!tasks.length) return false;
+
+      var chain = Promise.resolve();
+      var got = false;
+      tasks.forEach(function (t) {
+        chain = chain.then(function () {
+          return getFile(cfg, 'photos/' + t.rec.id + '.txt').then(function (f) {
+            if (!f.text) return;
+            t.rec[t.field] = f.text;
+            t.rec.photoVer = t.photoVer;
+            got = true;
+            return DB.put(t.store, t.rec, true);
+          }).catch(function () { /* noop */ });
+        });
+      });
+      return chain.then(function () { return got; });
     });
   }
 
@@ -4542,9 +4608,8 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       (res[1] || []).forEach(function (x) { localOutfits[x.id] = x; });
       var localMeta = res[2] || {};
 
-      var localDel = Object.assign({}, localMeta.deleted || {});
+      var mergedDel = Object.assign({}, localMeta.deleted || {});
       var remoteDel = remote.deleted || {};
-      var mergedDel = Object.assign({}, localDel);
       Object.keys(remoteDel).forEach(function (id) {
         mergedDel[id] = Math.max(mergedDel[id] || 0, remoteDel[id] || 0);
       });
@@ -4552,7 +4617,6 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       var tasks = [];
       var changed = false;
 
-      /* 원격 삭제 반영 */
       Object.keys(mergedDel).forEach(function (id) {
         var dt = mergedDel[id];
         if (localItems[id] && (localItems[id].updatedAt || localItems[id].createdAt || 0) < dt) {
@@ -4567,33 +4631,34 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
         }
       });
 
-      /* 원격 items 병합 (최신 updatedAt 우선) */
       (remote.items || []).forEach(function (rit) {
         if (!rit || !rit.id) return;
         var rTime = rit.updatedAt || rit.createdAt || 0;
         if (mergedDel[rit.id] && mergedDel[rit.id] >= rTime) return;
         var lit = localItems[rit.id];
         var lTime = lit ? (lit.updatedAt || lit.createdAt || 0) : -1;
-        if (!lit || rTime > lTime) {
-          tasks.push(DB.put('items', rit, true));
+        if (!lit || rTime > lTime || (!lit.thumb && rit.thumb)) {
+          var next = Object.assign({}, rit);
+          if (!next.img && lit && lit.img) next.img = lit.img;
+          tasks.push(DB.put('items', next, true));
           changed = true;
         }
       });
 
-      /* 원격 outfits 병합 */
       (remote.outfits || []).forEach(function (ro) {
         if (!ro || !ro.id) return;
         var rTime = ro.updatedAt || ro.createdAt || 0;
         if (mergedDel[ro.id] && mergedDel[ro.id] >= rTime) return;
         var lo = localOutfits[ro.id];
         var lTime = lo ? (lo.updatedAt || lo.createdAt || 0) : -1;
-        if (!lo || rTime > lTime) {
-          tasks.push(DB.put('outfits', ro, true));
+        if (!lo || rTime > lTime || (!lo.thumb && ro.thumb)) {
+          var next = Object.assign({}, ro);
+          if (!next.photo && lo && lo.photo) next.photo = lo.photo;
+          tasks.push(DB.put('outfits', next, true));
           changed = true;
         }
       });
 
-      /* 공유 메타(종류·위치) 병합 */
       if (remote.meta && typeof remote.meta === 'object') {
         ['cats', 'locs'].forEach(function (k) {
           if (Array.isArray(remote.meta[k]) && remote.meta[k].length) {
@@ -4610,41 +4675,52 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     });
   }
 
-  function buildPayload() {
-    return Promise.all([DB.getAll('items'), DB.getAll('outfits'), DB.allMeta()]).then(function (res) {
-      var meta = {};
-      Object.keys(res[2] || {}).forEach(function (k) {
-        if (!LOCAL_META[k]) meta[k] = res[2][k];
-      });
-      return {
-        app: 'naeotjang',
-        version: 1,
-        syncedAt: Date.now(),
-        items: res[0] || [],
-        outfits: res[1] || [],
-        meta: meta,
-        deleted: (res[2] && res[2].deleted) || {}
-      };
+  function buildLightPayload(items, outfits, allMeta) {
+    var meta = {};
+    Object.keys(allMeta || {}).forEach(function (k) {
+      if (!LOCAL_META[k]) meta[k] = allMeta[k];
     });
+    var liteItems = items.map(function (it) {
+      var c = Object.assign({}, it);
+      if (c.img) { c.hasPhoto = true; c.photoVer = c.updatedAt || c.createdAt || 1; c.img = ''; }
+      return c;
+    });
+    var liteOutfits = outfits.map(function (o) {
+      var c = Object.assign({}, o);
+      if (c.photo) { c.hasPhoto = true; c.photoVer = c.updatedAt || c.createdAt || 1; c.photo = ''; }
+      return c;
+    });
+    return {
+      app: 'naeotjang',
+      version: 2,
+      syncedAt: Date.now(),
+      items: liteItems,
+      outfits: liteOutfits,
+      meta: meta,
+      deleted: (allMeta && allMeta.deleted) || {}
+    };
   }
 
   function markSynced(cfg) {
-    var next = Object.assign({}, cfg, { lastSyncAt: Date.now() });
-    return DB.setMeta('syncConfig', next);
+    return DB.setMeta('syncConfig', Object.assign({}, cfg, { lastSyncAt: Date.now() }));
   }
 
-  /* 양방향 동기화: 받기(병합) → 올리기 */
   function syncNow(opts) {
     opts = opts || {};
     var cfg = opts.config || getConfig();
-    if (!isConfigured(cfg)) return Promise.resolve(false);
-    if (syncing) return Promise.resolve(false);
+    if (!isConfigured(cfg) || syncing) return Promise.resolve(false);
     syncing = true;
 
     return fetchRemote(cfg).then(function (rem) {
       return mergeRemoteData(rem.data).then(function () {
-        return buildPayload().then(function (payload) {
-          return putRemote(cfg, payload, rem.sha);
+        return Promise.all([DB.getAll('items'), DB.getAll('outfits'), DB.allMeta()]);
+      }).then(function (res) {
+        var items = res[0] || [], outfits = res[1] || [], meta = res[2] || {};
+        return uploadPendingPhotos(cfg, items, outfits, meta.uploadedPhotos).then(function () {
+          var payload = buildLightPayload(items, outfits, meta);
+          return putFile(cfg, FILE_PATH, JSON.stringify(payload), rem.sha, 'sync ' + (meta.device || 'device'));
+        }).then(function () {
+          if (rem.data) return downloadMissingPhotos(cfg, rem.data.items, rem.data.outfits);
         });
       });
     }).then(function () {
@@ -4668,15 +4744,21 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 
     return fetchRemote(cfg).then(function (rem) {
       if (!rem.data) return false;
-      return mergeRemoteData(rem.data);
+      return mergeRemoteData(rem.data).then(function (changed) {
+        return downloadMissingPhotos(cfg, rem.data.items, rem.data.outfits).then(function (got) {
+          return changed || got;
+        });
+      });
     }).then(function (changed) {
       return markSynced(cfg).then(function () { return changed; });
     }).then(function (changed) {
       syncing = false;
-      if (changed) return App.refresh().then(function () {
-        if (!opts.silent) UI.toast('최신 데이터를 받아왔어요.');
-        return true;
-      });
+      if (changed) {
+        return App.refresh().then(function () {
+          if (!opts.silent) UI.toast('최신 데이터를 받아왔어요.');
+          return true;
+        });
+      }
       if (!opts.silent) UI.toast('이미 최신 상태예요.');
       return false;
     }).catch(function (err) {
@@ -4691,7 +4773,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = setTimeout(function () {
       pushTimer = null;
-      syncNow({ silent: true }).catch(function () { /* 오프라인 등 무시 */ });
+      syncNow({ silent: true }).catch(function () { /* noop */ });
     }, 2500);
   }
 
@@ -4876,7 +4958,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
           '<button type="button" class="btn btn--danger btn--block" data-s="wipe">전체 삭제</button>' +
         '</section>' +
 
-        '<p class="app-foot">내 옷장 v4 · 서버 없이 기기(IndexedDB)에만 저장됩니다</p>' +
+        '<p class="app-foot">내 옷장 v5 · 서버 없이 기기(IndexedDB)에만 저장됩니다</p>' +
         '<div style="text-align:center;margin-top:8px"><button type="button" class="btn btn--ghost btn--sm" data-s="reload-app">앱 최신버전 새로고침</button></div>';
     });
   }
