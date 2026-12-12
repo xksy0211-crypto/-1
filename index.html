@@ -2363,7 +2363,8 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 
   var esc = UI.esc;
   var root = null;
-  var state = { q: '', cat: 'ALL', brand: 'ALL', loc: 'ALL', filterTab: 'cat', view: 'grid', cols: 2, selId: null };
+  var state = { q: '', cat: 'ALL', brand: 'ALL', loc: 'ALL', filterTab: 'cat', sort: 'recent', view: 'grid', cols: 2, selId: null };
+  var SORT_LABELS = { recent: '최신순', name: '가나다순', brand: '브랜드순', cat: '종류순', loc: '위치순' };
   var detailSheet = null;
   var DAY = 86400000;
 
@@ -2401,7 +2402,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     var items = App.items || [];
     var q = state.q.trim().toLowerCase();
     var terms = q ? q.split(/\s+/).filter(Boolean) : [];
-    return items.filter(function (it) {
+    var list = items.filter(function (it) {
       if (state.cat === 'FAV' && !it.favorite) return false;
       if (state.cat !== 'ALL' && state.cat !== 'FAV' && it.category !== state.cat) return false;
       if (state.brand !== 'ALL' && (it.brand || '') !== state.brand) return false;
@@ -2410,12 +2411,34 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       var hay = [it.name, it.brand, it.memo, it.location, it.colorName, it.category].join(' ').toLowerCase();
       return terms.every(function (t) { return hay.indexOf(t) >= 0; });
     });
+
+    if (state.sort === 'name') {
+      list.sort(function (a, b) { return title(a).localeCompare(title(b), 'ko'); });
+    } else if (state.sort === 'brand') {
+      list.sort(function (a, b) {
+        var ab = a.brand || '\uFFFF', bb = b.brand || '\uFFFF';
+        return ab.localeCompare(bb, 'ko') || title(a).localeCompare(title(b), 'ko');
+      });
+    } else if (state.sort === 'cat') {
+      list.sort(function (a, b) {
+        var ac = a.category === '기타' ? '\uFFFF' : (a.category || '\uFFFF');
+        var bc = b.category === '기타' ? '\uFFFF' : (b.category || '\uFFFF');
+        return ac.localeCompare(bc, 'ko') || title(a).localeCompare(title(b), 'ko');
+      });
+    } else if (state.sort === 'loc') {
+      list.sort(function (a, b) {
+        var al = a.location || '\uFFFF', bl = b.location || '\uFFFF';
+        return al.localeCompare(bl, 'ko') || title(a).localeCompare(title(b), 'ko');
+      });
+    }
+    return list;
   }
 
   function init(el) {
     root = el;
     if (App.meta && App.meta.viewMode) state.view = App.meta.viewMode;
     if (App.meta && App.meta.gridCols) state.cols = App.meta.gridCols;
+    if (App.meta && App.meta.sortMode) state.sort = App.meta.sortMode;
     root.innerHTML =
       '<div class="closet">' +
         '<div class="closet__main">' +
@@ -2432,7 +2455,10 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
             '<button type="button" class="icon-btn" data-c="qclear" aria-label="검색어 지우기" hidden>✕</button>' +
           '</div>' +
           '<div class="listbar">' +
-            '<button type="button" class="chip is-on" data-c="cat-open" aria-label="옷 종류 선택"></button>' +
+            '<div class="listbar__right">' +
+              '<button type="button" class="chip is-on" data-c="cat-open" aria-label="옷 분류 선택"></button>' +
+              '<button type="button" class="chip" data-c="sort-open" aria-label="정렬 순서"></button>' +
+            '</div>' +
             '<div class="listbar__right">' +
               '<div class="seg seg--sm" data-c="cols-wrap" role="group" aria-label="한 줄 개수">' +
                 '<button type="button" class="seg__btn" data-c="cols" data-n="2">2열</button>' +
@@ -2473,6 +2499,23 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       var catOpen = e.target.closest('[data-c="cat-open"]');
       if (catOpen) {
         openCatPicker();
+        return;
+      }
+      var sortOpen = e.target.closest('[data-c="sort-open"]');
+      if (sortOpen) {
+        UI.menu([
+          { key: 'recent', label: '최신 등록순' },
+          { key: 'name', label: '가나다순 (옷 이름)' },
+          { key: 'brand', label: '브랜드순' },
+          { key: 'cat', label: '종류순' },
+          { key: 'loc', label: '위치별순' }
+        ], '정렬 순서').then(function (k) {
+          if (!k) return;
+          state.sort = k;
+          DB.setMeta('sortMode', k);
+          renderCats();
+          renderList();
+        });
         return;
       }
       var cBtn = e.target.closest('[data-c="cols"]');
@@ -2516,6 +2559,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     if (!root) return;
     if (App.meta && App.meta.viewMode) state.view = App.meta.viewMode;
     if (App.meta && App.meta.gridCols) state.cols = App.meta.gridCols;
+    if (App.meta && App.meta.sortMode) state.sort = App.meta.sortMode;
     renderSummary();
     renderBanners();
     renderCats();
@@ -2616,6 +2660,8 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     var label = parts.length ? parts.join(' · ') : '전체';
     var n = filtered().length;
     btn.innerHTML = esc(label) + '<span class="chip__n">' + n + '</span> <span style="font-size:11px;opacity:.7">▾</span>';
+    var sbtn = root.querySelector('[data-c="sort-open"]');
+    if (sbtn) sbtn.innerHTML = esc(SORT_LABELS[state.sort] || '최신순') + ' <span style="font-size:11px;opacity:.7">▾</span>';
   }
 
   function openCatPicker() {
