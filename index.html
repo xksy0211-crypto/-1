@@ -2047,7 +2047,11 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 
   function renderCats() {
     var box = current.root.querySelector('[data-f="cats"]');
-    var cats = (App.meta && App.meta.cats) || DB.DEFAULT_CATS;
+    var cats = ((App.meta && App.meta.cats) || DB.DEFAULT_CATS).slice().sort(function (a, b) {
+      if (a === '기타') return 1;
+      if (b === '기타') return -1;
+      return a.localeCompare(b, 'ko');
+    });
     box.innerHTML = cats.map(function (c) {
       return '<button type="button" class="chip' + (c === current.category ? ' is-on' : '') + '" data-cat="' + esc(c) + '">' + esc(c) + '</button>';
     }).join('');
@@ -2559,13 +2563,19 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       { k: 'ALL', label: '전체', n: items.length },
       { k: 'FAV', label: '★ 즐겨찾기', n: favCount }
     ];
+    var rest = [];
     cats.forEach(function (c) {
-      if (counts[c]) chips.push({ k: c, label: c, n: counts[c] });
+      if (counts[c]) rest.push({ k: c, label: c, n: counts[c] });
     });
     Object.keys(counts).forEach(function (c) {
-      if (cats.indexOf(c) < 0) chips.push({ k: c, label: c, n: counts[c] });
+      if (cats.indexOf(c) < 0) rest.push({ k: c, label: c, n: counts[c] });
     });
-    return chips;
+    rest.sort(function (a, b) {
+      if (a.k === '기타') return 1;
+      if (b.k === '기타') return -1;
+      return a.label.localeCompare(b.label, 'ko');
+    });
+    return chips.concat(rest);
   }
 
   function renderCats() {
@@ -3479,7 +3489,11 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     var items = App.items || [];
     var counts = {};
     items.forEach(function (it) { counts[it.category] = (counts[it.category] || 0) + 1; });
-    var cats = ['ALL'].concat(Object.keys(counts));
+    var cats = ['ALL'].concat(Object.keys(counts).sort(function (a, b) {
+      if (a === '기타') return 1;
+      if (b === '기타') return -1;
+      return a.localeCompare(b, 'ko');
+    }));
     ed.root.querySelector('[data-e="pcats"]').innerHTML = cats.map(function (c) {
       return '<button type="button" class="chip' + (ed.pCat === c ? ' is-on' : '') + '" data-pcat="' + esc(c) + '">' +
         (c === 'ALL' ? '전체' : esc(c)) + '</button>';
@@ -4358,7 +4372,11 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     if (!root) return;
     var m = App.meta || {};
     var est = App.storage || { usage: 0, quota: 0, supported: false };
-    var cats = m.cats || DB.DEFAULT_CATS;
+    var cats = (m.cats || DB.DEFAULT_CATS).slice().sort(function (a, b) {
+      if (a === '기타') return 1;
+      if (b === '기타') return -1;
+      return a.localeCompare(b, 'ko');
+    });
     var locs = m.locs || DB.DEFAULT_LOCS;
     var q = m.photoQuality || 800;
 
