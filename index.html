@@ -590,7 +590,6 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
-
   </style>
 </head>
 <body data-tab="closet">
@@ -622,6 +621,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
   </div>
 
   <div class="toast-wrap" id="toast-wrap" aria-live="polite"></div>
+
   <script>
 /* 내 옷장 — IndexedDB 계층 (localStorage 미사용)
  * DB: naeotjang (v1)
@@ -756,17 +756,28 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     });
   }
 
-  function put(store, val) {
+  function put(store, val, fromSync) {
     return open().then(function () {
-      if (memMode) { mem[store].set(val[KEY_PATH[store]], val); return val[KEY_PATH[store]]; }
-      return run([store], 'readwrite', function (tx) { return tx.objectStore(store).put(val); });
+      var p = memMode
+        ? Promise.resolve((mem[store].set(val[KEY_PATH[store]], val), val[KEY_PATH[store]]))
+        : run([store], 'readwrite', function (tx) { return tx.objectStore(store).put(val); });
+      return p.then(function (r) {
+        if (!fromSync && (store === 'items' || store === 'outfits') && window.Sync) Sync.schedulePush();
+        return r;
+      });
     });
   }
 
-  function del(store, key) {
+  function del(store, key, fromSync) {
     return open().then(function () {
-      if (memMode) { mem[store].delete(key); return; }
-      return run([store], 'readwrite', function (tx) { return tx.objectStore(store).delete(key); });
+      var p = memMode
+        ? Promise.resolve(mem[store].delete(key))
+        : run([store], 'readwrite', function (tx) { return tx.objectStore(store).delete(key); });
+      return p.then(function () {
+        if (!fromSync && (store === 'items' || store === 'outfits') && window.Sync) {
+          Sync.recordDelete(key).then(function () { Sync.schedulePush(); });
+        }
+      });
     });
   }
 
@@ -3970,6 +3981,283 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
   };
 })();
 
+/* 내 옷장 — GitHub 비공개 저장소 자동 동기화
+ *  - 설정(repo, token, auto)은 기기 IndexedDB meta.syncConfig 에만 저장 (localStorage 미사용)
+ *  - data.json 파일 1개로 items / outfits / meta / deleted(삭제 기록) 를 양방향 병합 동기화
+ */
+(function () {
+  'use strict';
+
+  var FILE_PATH = 'data.json';
+  var LOCAL_META = { device: 1, lastBackupAt: 1, lastBackupKind: 1, viewMode: 1, installDismissed: 1, syncConfig: 1, deleted: 1 };
+  var syncing = false;
+  var pushTimer = null;
+
+  function getConfig() {
+    var m = (window.App && App.meta) || {};
+    return m.syncConfig || null;
+  }
+
+  function isConfigured(cfg) {
+    cfg = cfg || getConfig();
+    return !!(cfg && cfg.repo && cfg.token);
+  }
+
+  /* UTF-8 문자열 ↔ Base64 */
+  function toBase64(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = '';
+    var chunk = 0x8000;
+    for (var i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function fromBase64(b64) {
+    var bin = atob(b64.replace(/\s/g, ''));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function apiUrl(repo) {
+    return 'https://api.github.com/repos/' + repo.trim().replace(/^\/+|\/+$/g, '') + '/contents/' + FILE_PATH;
+  }
+
+  function headers(token) {
+    return {
+      'Authorization': 'Bearer ' + token.trim(),
+      'Accept': 'application/vnd.github+json',
+      'Content-Type': 'application/json'
+    };
+  }
+
+  function fetchRemote(cfg) {
+    return fetch(apiUrl(cfg.repo) + '?t=' + Date.now(), {
+      method: 'GET',
+      headers: headers(cfg.token),
+      cache: 'no-store'
+    }).then(function (res) {
+      if (res.status === 404) return { sha: null, data: null };
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (j) {
+          throw new Error('GitHub 오류 (' + res.status + '): ' + (j.message || '권한이나 저장소 이름을 확인해 주세요.'));
+        });
+      }
+      return res.json().then(function (j) {
+        if (!j.content && j.download_url) {
+          /* 1MB 초과 파일은 download_url 로 받기 */
+          return fetch(j.download_url, { headers: { 'Authorization': 'Bearer ' + cfg.token.trim() }, cache: 'no-store' })
+            .then(function (r2) { return r2.text(); })
+            .then(function (txt) { return { sha: j.sha, data: JSON.parse(txt) }; });
+        }
+        var txt = fromBase64(j.content || '');
+        return { sha: j.sha, data: txt ? JSON.parse(txt) : null };
+      });
+    });
+  }
+
+  function putRemote(cfg, payload, sha) {
+    var body = {
+      message: 'sync ' + ((App.meta && App.meta.device) || 'device') + ' ' + new Date().toISOString().slice(0, 16),
+      content: toBase64(JSON.stringify(payload))
+    };
+    if (sha) body.sha = sha;
+    return fetch(apiUrl(cfg.repo), {
+      method: 'PUT',
+      headers: headers(cfg.token),
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (j) {
+          throw new Error('업로드 실패 (' + res.status + '): ' + (j.message || '저장소 권한(Contents: Read and write)을 확인해 주세요.'));
+        });
+      }
+      return res.json();
+    });
+  }
+
+  function mergeRemoteData(remote) {
+    if (!remote || remote.app !== 'naeotjang') return Promise.resolve(false);
+    return Promise.all([DB.getAll('items'), DB.getAll('outfits'), DB.allMeta()]).then(function (res) {
+      var localItems = {};
+      (res[0] || []).forEach(function (x) { localItems[x.id] = x; });
+      var localOutfits = {};
+      (res[1] || []).forEach(function (x) { localOutfits[x.id] = x; });
+      var localMeta = res[2] || {};
+
+      var localDel = Object.assign({}, localMeta.deleted || {});
+      var remoteDel = remote.deleted || {};
+      var mergedDel = Object.assign({}, localDel);
+      Object.keys(remoteDel).forEach(function (id) {
+        mergedDel[id] = Math.max(mergedDel[id] || 0, remoteDel[id] || 0);
+      });
+
+      var tasks = [];
+      var changed = false;
+
+      /* 원격 삭제 반영 */
+      Object.keys(mergedDel).forEach(function (id) {
+        var dt = mergedDel[id];
+        if (localItems[id] && (localItems[id].updatedAt || localItems[id].createdAt || 0) < dt) {
+          tasks.push(DB.del('items', id, true));
+          delete localItems[id];
+          changed = true;
+        }
+        if (localOutfits[id] && (localOutfits[id].createdAt || 0) < dt) {
+          tasks.push(DB.del('outfits', id, true));
+          delete localOutfits[id];
+          changed = true;
+        }
+      });
+
+      /* 원격 items 병합 (최신 updatedAt 우선) */
+      (remote.items || []).forEach(function (rit) {
+        if (!rit || !rit.id) return;
+        var rTime = rit.updatedAt || rit.createdAt || 0;
+        if (mergedDel[rit.id] && mergedDel[rit.id] >= rTime) return;
+        var lit = localItems[rit.id];
+        var lTime = lit ? (lit.updatedAt || lit.createdAt || 0) : -1;
+        if (!lit || rTime > lTime) {
+          tasks.push(DB.put('items', rit, true));
+          changed = true;
+        }
+      });
+
+      /* 원격 outfits 병합 */
+      (remote.outfits || []).forEach(function (ro) {
+        if (!ro || !ro.id) return;
+        var rTime = ro.updatedAt || ro.createdAt || 0;
+        if (mergedDel[ro.id] && mergedDel[ro.id] >= rTime) return;
+        var lo = localOutfits[ro.id];
+        var lTime = lo ? (lo.updatedAt || lo.createdAt || 0) : -1;
+        if (!lo || rTime > lTime) {
+          tasks.push(DB.put('outfits', ro, true));
+          changed = true;
+        }
+      });
+
+      /* 공유 메타(종류·위치) 병합 */
+      if (remote.meta && typeof remote.meta === 'object') {
+        ['cats', 'locs'].forEach(function (k) {
+          if (Array.isArray(remote.meta[k]) && remote.meta[k].length) {
+            if (JSON.stringify(localMeta[k]) !== JSON.stringify(remote.meta[k])) {
+              tasks.push(DB.setMeta(k, remote.meta[k]));
+              changed = true;
+            }
+          }
+        });
+      }
+
+      tasks.push(DB.setMeta('deleted', mergedDel));
+      return Promise.all(tasks).then(function () { return changed; });
+    });
+  }
+
+  function buildPayload() {
+    return Promise.all([DB.getAll('items'), DB.getAll('outfits'), DB.allMeta()]).then(function (res) {
+      var meta = {};
+      Object.keys(res[2] || {}).forEach(function (k) {
+        if (!LOCAL_META[k]) meta[k] = res[2][k];
+      });
+      return {
+        app: 'naeotjang',
+        version: 1,
+        syncedAt: Date.now(),
+        items: res[0] || [],
+        outfits: res[1] || [],
+        meta: meta,
+        deleted: (res[2] && res[2].deleted) || {}
+      };
+    });
+  }
+
+  function markSynced(cfg) {
+    var next = Object.assign({}, cfg, { lastSyncAt: Date.now() });
+    return DB.setMeta('syncConfig', next);
+  }
+
+  /* 양방향 동기화: 받기(병합) → 올리기 */
+  function syncNow(opts) {
+    opts = opts || {};
+    var cfg = opts.config || getConfig();
+    if (!isConfigured(cfg)) return Promise.resolve(false);
+    if (syncing) return Promise.resolve(false);
+    syncing = true;
+
+    return fetchRemote(cfg).then(function (rem) {
+      return mergeRemoteData(rem.data).then(function () {
+        return buildPayload().then(function (payload) {
+          return putRemote(cfg, payload, rem.sha);
+        });
+      });
+    }).then(function () {
+      return markSynced(cfg);
+    }).then(App.refresh).then(function () {
+      syncing = false;
+      if (!opts.silent) UI.toast('GitHub 동기화 완료!');
+      return true;
+    }).catch(function (err) {
+      syncing = false;
+      if (!opts.silent) UI.toast(err.message || '동기화에 실패했어요.', { error: true, ms: 4200 });
+      throw err;
+    });
+  }
+
+  function pull(opts) {
+    opts = opts || {};
+    var cfg = opts.config || getConfig();
+    if (!isConfigured(cfg) || syncing) return Promise.resolve(false);
+    syncing = true;
+
+    return fetchRemote(cfg).then(function (rem) {
+      if (!rem.data) return false;
+      return mergeRemoteData(rem.data);
+    }).then(function (changed) {
+      return markSynced(cfg).then(function () { return changed; });
+    }).then(function (changed) {
+      syncing = false;
+      if (changed) return App.refresh().then(function () {
+        if (!opts.silent) UI.toast('최신 데이터를 받아왔어요.');
+        return true;
+      });
+      if (!opts.silent) UI.toast('이미 최신 상태예요.');
+      return false;
+    }).catch(function (err) {
+      syncing = false;
+      if (!opts.silent) UI.toast(err.message || '받기에 실패했어요.', { error: true, ms: 4200 });
+    });
+  }
+
+  function schedulePush() {
+    var cfg = getConfig();
+    if (!isConfigured(cfg) || cfg.auto === false) return;
+    if (pushTimer) clearTimeout(pushTimer);
+    pushTimer = setTimeout(function () {
+      pushTimer = null;
+      syncNow({ silent: true }).catch(function () { /* 오프라인 등 무시 */ });
+    }, 2500);
+  }
+
+  function recordDelete(id) {
+    if (!id) return Promise.resolve();
+    return DB.getMeta('deleted', {}).then(function (del) {
+      del = Object.assign({}, del || {});
+      del[id] = Date.now();
+      return DB.setMeta('deleted', del);
+    });
+  }
+
+  window.Sync = {
+    isConfigured: isConfigured,
+    syncNow: syncNow,
+    pull: pull,
+    schedulePush: schedulePush,
+    recordDelete: recordDelete
+  };
+})();
+
 /* 내 옷장 — 설정 화면
  *  1) 저장공간  2) 사진 화질  3) 이 기기 이름  4) 백업  5) 종류 관리  6) 위치 프리셋  7) 전체 삭제 + 홈 화면 추가 안내
  */
@@ -4010,6 +4298,29 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 
       root.innerHTML =
         '<header class="topbar"><div><h1 class="topbar__title">설정</h1></div></header>' +
+
+        /* 0. GitHub 클라우드 동기화 */
+        '<section class="card set">' +
+          '<h2 class="set__title">클라우드 동기화 (GitHub)</h2>' +
+          '<p class="help" style="margin-top:0">비공개(Private) GitHub 저장소를 연결하면 PC·태블릿·휴대폰 어디서 수정해도 자동으로 연동됩니다.</p>' +
+          '<p class="help">마지막 동기화: <strong>' + (m.syncConfig && m.syncConfig.lastSyncAt ? UI.fmtDate(m.syncConfig.lastSyncAt, true) : '없음') + '</strong></p>' +
+          '<div class="field" style="margin-top:10px">' +
+            '<label class="field__label" for="s-repo">비공개 저장소 (아이디/저장소이름)</label>' +
+            '<input id="s-repo" type="text" class="input" data-r="sync-repo" value="' + esc((m.syncConfig && m.syncConfig.repo) || '') + '" placeholder="예: xksy0211-crypto/naeotjang-data" autocomplete="off">' +
+          '</div>' +
+          '<div class="field">' +
+            '<label class="field__label" for="s-token">GitHub 토큰 (Personal Access Token)</label>' +
+            '<input id="s-token" type="password" class="input" data-r="sync-token" value="' + esc((m.syncConfig && m.syncConfig.token) || '') + '" placeholder="github_pat_... 또는 ghp_..." autocomplete="off">' +
+          '</div>' +
+          '<label class="check-row" style="margin-bottom:10px"><input type="checkbox" data-r="sync-auto"' + (!m.syncConfig || m.syncConfig.auto !== false ? ' checked' : '') + '> 변경 시 자동 동기화</label>' +
+          '<div class="btn-col" style="margin-top:4px">' +
+            '<button type="button" class="btn btn--primary btn--block" data-s="sync-save">연결 저장 및 지금 동기화</button>' +
+            (m.syncConfig && m.syncConfig.token
+              ? '<button type="button" class="btn btn--block" data-s="sync-pull">클라우드에서 지금 받기</button>' +
+                '<button type="button" class="btn btn--ghost btn--block" data-s="sync-off">동기화 연결 해제</button>'
+              : '') +
+          '</div>' +
+        '</section>' +
 
         /* 1. 저장공간 */
         '<section class="card set">' +
@@ -4207,6 +4518,28 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     if (!b) return;
     var act = b.dataset.s;
     switch (act) {
+      case 'sync-save': {
+        var repo = (root.querySelector('[data-r="sync-repo"]').value || '').trim();
+        var token = (root.querySelector('[data-r="sync-token"]').value || '').trim();
+        var auto = root.querySelector('[data-r="sync-auto"]').checked;
+        if (!repo || !token) { UI.toast('저장소 이름과 토큰을 모두 입력해 주세요.', { error: true }); return; }
+        var cfg = { repo: repo, token: token, auto: auto, lastSyncAt: (App.meta.syncConfig && App.meta.syncConfig.lastSyncAt) || 0 };
+        DB.setMeta('syncConfig', cfg).then(App.refresh).then(function () {
+          UI.toast('동기화 중...');
+          return Sync.syncNow({ config: cfg });
+        }).catch(function () { /* 토스트는 Sync에서 표시 */ });
+        break;
+      }
+      case 'sync-pull':
+        UI.toast('받아오는 중...');
+        Sync.pull();
+        break;
+      case 'sync-off':
+        UI.confirm('동기화 연결을 해제할까요? 기기에 저장된 옷은 유지됩니다.', { ok: '해제' }).then(function (yes) {
+          if (!yes) return;
+          DB.setMeta('syncConfig', null).then(App.refresh).then(function () { UI.toast('동기화 연결을 해제했어요.'); });
+        });
+        break;
       case 'quality':
         DB.setMeta('photoQuality', Number(b.dataset.q)).then(App.refresh).then(function () { UI.toast('사진 화질을 변경했어요.'); });
         break;
@@ -4413,7 +4746,11 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     });
 
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && App.ready) refresh();
+      if (document.visibilityState === 'visible' && App.ready) {
+        refresh().then(function () {
+          if (window.Sync && Sync.isConfigured()) Sync.pull({ silent: true });
+        });
+      }
     });
     document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
   }
@@ -4436,6 +4773,9 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     }).then(function () {
       var hash = (location.hash || '').replace('#', '');
       goTab(hash || 'closet');
+      if (window.Sync && Sync.isConfigured()) {
+        Sync.pull({ silent: true });
+      }
     }).catch(function (err) {
       UI.alert(err.message || '저장소를 초기화하지 못했어요.', '오류');
     });
