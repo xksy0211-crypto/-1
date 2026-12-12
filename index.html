@@ -2964,10 +2964,16 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     root.addEventListener('click', function (e) {
       var nBtn = e.target.closest('[data-o="new"]');
       if (nBtn) { openEditor(null); return; }
+      var pBtn = e.target.closest('[data-o="new-photo"]');
+      if (pBtn) { openPhotoOutfit(null); return; }
       var openBtn = e.target.closest('[data-o="open"]');
       if (openBtn) {
         var id = openBtn.dataset.id;
-        DB.get('outfits', id).then(function (o) { if (o) openEditor(o); });
+        DB.get('outfits', id).then(function (o) {
+          if (!o) return;
+          if (o.kind === 'photo') openPhotoDetail(o);
+          else openEditor(o);
+        });
         return;
       }
       var delBtn = e.target.closest('[data-o="del"]');
@@ -2990,7 +2996,10 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
           '<h1 class="topbar__title">코디</h1>' +
           '<p class="topbar__sub">저장된 코디 ' + list.length + '개</p>' +
         '</div>' +
-        '<button type="button" class="btn btn--primary btn--sm" data-o="new">+ 새 코디</button>' +
+        '<div class="listbar__right">' +
+          '<button type="button" class="btn btn--sm" data-o="new-photo">+ 사진 코디</button>' +
+          '<button type="button" class="btn btn--primary btn--sm" data-o="new">+ 캔버스</button>' +
+        '</div>' +
       '</header>';
 
     if (!list.length) {
@@ -2998,24 +3007,243 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
         '<div class="empty">' +
           '<div class="empty__icon">✨</div>' +
           '<p class="empty__title">아직 만든 코디가 없어요</p>' +
-          '<p class="empty__desc">옷장의 옷을 자유롭게 배치해 나만의 코디를 저장해 보세요.</p>' +
-          '<button type="button" class="btn btn--primary" data-o="new">새 코디 만들기</button>' +
+          '<p class="empty__desc">코디 사진을 올리거나, 캔버스에 옷을 배치해 나만의 코디를 저장해 보세요.</p>' +
+          '<div class="dropzone__btns">' +
+            '<button type="button" class="btn" data-o="new-photo">사진 코디 올리기</button>' +
+            '<button type="button" class="btn btn--primary" data-o="new">캔버스 코디 만들기</button>' +
+          '</div>' +
         '</div>';
     } else {
       html += '<div class="ogrid">' + list.map(function (o) {
         var r = ratioObj(o.ratio);
+        var sub = UI.fmtDate(o.createdAt);
+        if (o.kind === 'photo' && o.taggedIds && o.taggedIds.length) sub += ' · 옷 ' + o.taggedIds.length + '벌';
         return '<article class="ocard">' +
-          '<button type="button" class="ocard__thumb' + (o.bgTransparent ? ' checker' : '') + '" style="aspect-ratio:' + r.w + '/' + r.h + ';background:' + (o.bgTransparent ? '' : esc(o.bgColor || '#FFFFFF')) + '" data-o="open" data-id="' + esc(o.id) + '">' +
-            (o.thumb ? '<img src="' + o.thumb + '" alt="' + esc(o.title) + '" loading="lazy">' : '<div class="noimg">미리보기 없음</div>') +
+          '<button type="button" class="ocard__thumb' + (o.bgTransparent ? ' checker' : '') + '" style="aspect-ratio:' + r.w + '/' + r.h + ';background:' + (o.bgTransparent ? '' : esc(o.bgColor || '#F5F5F5')) + '" data-o="open" data-id="' + esc(o.id) + '">' +
+            (o.thumb ? '<img src="' + o.thumb + '" alt="' + esc(o.title) + '" loading="lazy" style="' + (o.kind === 'photo' ? 'object-fit:cover' : '') + '">' : '<div class="noimg">미리보기 없음</div>') +
           '</button>' +
           '<div class="ocard__foot">' +
-            '<div class="ocard__title">' + esc(o.title || '제목 없음') + '<small>' + UI.fmtDate(o.createdAt) + '</small></div>' +
+            '<div class="ocard__title">' + esc(o.title || '제목 없음') + '<small>' + esc(sub) + '</small></div>' +
             '<button type="button" class="icon-btn" data-o="del" data-id="' + esc(o.id) + '" aria-label="삭제">🗑</button>' +
           '</div>' +
         '</article>';
       }).join('') + '</div>';
     }
     root.innerHTML = html;
+  }
+
+  /* =================== 사진 코디 상세 / 등록·수정 =================== */
+  function openPhotoDetail(o) {
+    var itemsMap = {};
+    (App.items || []).forEach(function (it) { itemsMap[it.id] = it; });
+    var tagged = (o.taggedIds || []).map(function (id) { return itemsMap[id]; }).filter(Boolean);
+
+    var taggedHtml = tagged.length
+      ? '<ul class="rows">' + tagged.map(function (it) {
+          return '<li><button type="button" class="row" data-pd-item="' + esc(it.id) + '">' +
+            '<div class="row__thumb' + (it.isCutout ? ' checker' : '') + '">' + Closet.thumbHTML(it) + '</div>' +
+            '<div class="row__body">' +
+              '<div class="row__title">' + esc(Closet.title(it)) + '</div>' +
+              '<div class="row__sub">' + esc([it.brand, it.colorName, it.location].filter(Boolean).join(' · ')) + '</div>' +
+            '</div>' +
+            '<span class="row__cat">' + esc(it.category) + '</span>' +
+          '</button></li>';
+        }).join('') + '</ul>'
+      : '<p class="muted" style="margin:0;font-size:14px">연결된 옷이 없어요.</p>';
+
+    var sh = UI.sheet({
+      title: o.title || '사진 코디',
+      content:
+        '<div class="detail">' +
+          '<div class="detail__photo">' + (o.photo ? '<img src="' + o.photo + '" alt="' + esc(o.title) + '">' : '<div class="noimg noimg--lg">사진 없음</div>') + '</div>' +
+          (o.memo ? '<p class="pre" style="margin:0">' + esc(o.memo) + '</p>' : '') +
+          '<div><p class="field__label" style="margin-bottom:8px">코디에 사용된 옷 (' + tagged.length + '벌)</p>' + taggedHtml + '</div>' +
+          '<p class="detail__meta">등록 ' + UI.fmtDate(o.createdAt) + (o.device ? ' · ' + esc(o.device) : '') + '</p>' +
+          '<div class="detail__actions" style="grid-template-columns:1fr 1fr">' +
+            '<button type="button" class="btn" data-pd="edit">수정</button>' +
+            '<button type="button" class="btn btn--danger-ghost" data-pd="del">삭제</button>' +
+          '</div>' +
+        '</div>'
+    });
+
+    sh.body.addEventListener('click', function (e) {
+      var ib = e.target.closest('[data-pd-item]');
+      if (ib) {
+        var iid = ib.dataset.pdItem;
+        sh.close(false).then(function () {
+          App.goTab('closet');
+          Closet.openItem(iid);
+        });
+        return;
+      }
+      var act = e.target.closest('[data-pd]');
+      if (!act) return;
+      if (act.dataset.pd === 'edit') {
+        sh.close(false).then(function () { openPhotoOutfit(o); });
+      } else if (act.dataset.pd === 'del') {
+        UI.confirm('이 코디를 삭제할까요?', { ok: '삭제', danger: true }).then(function (yes) {
+          if (!yes) return;
+          DB.del('outfits', o.id).then(App.refresh).then(function () {
+            sh.close(false);
+            UI.toast('코디를 삭제했어요.');
+          });
+        });
+      }
+    });
+  }
+
+  function openPhotoOutfit(existing) {
+    var st = {
+      photo: (existing && existing.photo) || '',
+      thumb: (existing && existing.thumb) || '',
+      taggedIds: (existing && existing.taggedIds) ? existing.taggedIds.slice() : [],
+      q: ''
+    };
+
+    var sh = UI.sheet({
+      title: existing ? '사진 코디 수정' : '사진 코디 올리기',
+      wide: true,
+      content:
+        '<div data-po="root">' +
+          '<div class="field">' +
+            '<label class="field__label">코디 사진<span class="field__req">*</span></label>' +
+            '<div class="dropzone">' +
+              '<div class="dropzone__preview" data-po="preview" hidden></div>' +
+              '<div class="dropzone__btns">' +
+                '<label class="btn btn--sm file-btn">사진첩에서 선택<input type="file" accept="image/*" data-po="file"></label>' +
+              '</div>' +
+            '</div>' +
+            '<p class="help" data-po="size"></p>' +
+          '</div>' +
+          '<div class="field">' +
+            '<label class="field__label" for="po-title">코디 이름</label>' +
+            '<input id="po-title" class="input" type="text" maxlength="60" data-po="title" value="' + esc((existing && existing.title) || '') + '" placeholder="예: 가을 출근룩">' +
+          '</div>' +
+          '<div class="field">' +
+            '<label class="field__label" for="po-memo">메모</label>' +
+            '<textarea id="po-memo" class="textarea" maxlength="300" data-po="memo" placeholder="날씨, 포인트, 악세서리 등">' + esc((existing && existing.memo) || '') + '</textarea>' +
+          '</div>' +
+          '<div class="field">' +
+            '<label class="field__label">코디에 사용된 옷 선택 (<span data-po="tcount">0</span>벌)</label>' +
+            '<div class="chips" style="margin-bottom:10px" data-po="selected"></div>' +
+            '<input type="search" class="input input--sm" data-po="q" placeholder="옷 이름, 브랜드, 종류, 색상으로 검색해 추가" autocomplete="off">' +
+            '<ul class="mlist" style="margin-top:8px;max-height:220px" data-po="list"></ul>' +
+          '</div>' +
+          '<div class="editor__foot">' +
+            '<button type="button" class="btn btn--ghost" data-po="cancel">취소</button>' +
+            '<button type="button" class="btn btn--primary" style="flex:1" data-po="save">' + (existing ? '수정 저장' : '코디 저장') + '</button>' +
+          '</div>' +
+        '</div>'
+    });
+
+    var r = sh.body.querySelector('[data-po="root"]');
+
+    function renderPrev() {
+      var prev = r.querySelector('[data-po="preview"]');
+      var sz = r.querySelector('[data-po="size"]');
+      if (!st.photo) {
+        prev.hidden = true; prev.innerHTML = ''; sz.textContent = '';
+        return;
+      }
+      prev.hidden = false;
+      prev.innerHTML = '<img src="' + st.photo + '" alt="코디 사진">';
+      sz.textContent = '이 사진 ' + Img.formatBytes(Img.dataUrlBytes(st.photo)) + '로 저장됩니다';
+    }
+
+    function renderTags() {
+      var items = App.items || [];
+      var map = {};
+      items.forEach(function (it) { map[it.id] = it; });
+
+      r.querySelector('[data-po="tcount"]').textContent = st.taggedIds.length;
+      r.querySelector('[data-po="selected"]').innerHTML = st.taggedIds.map(function (id) {
+        var it = map[id];
+        if (!it) return '';
+        return '<button type="button" class="chip is-on" data-po-rm="' + esc(id) + '">' + esc(Closet.title(it)) + ' ✕</button>';
+      }).join('');
+
+      var q = st.q.trim().toLowerCase();
+      var list = items.filter(function (it) {
+        if (!q) return true;
+        return [it.name, it.brand, it.category, it.colorName, it.location].join(' ').toLowerCase().indexOf(q) >= 0;
+      }).slice(0, 60);
+
+      r.querySelector('[data-po="list"]').innerHTML = list.map(function (it) {
+        var on = st.taggedIds.indexOf(it.id) >= 0;
+        return '<li class="mlist__row">' +
+          '<button type="button" class="layer__pick" data-po-toggle="' + esc(it.id) + '" style="min-height:46px">' +
+            '<span class="mlist__name">' + (on ? '✓ ' : '') + esc(Closet.title(it)) +
+            ' <small class="muted">' + esc([it.brand, it.category, it.colorName].filter(Boolean).join(' · ')) + '</small></span>' +
+          '</button>' +
+        '</li>';
+      }).join('') || '<li class="mlist__row"><span class="muted" style="padding:10px 0">검색 결과가 없어요.</span></li>';
+    }
+
+    r.querySelector('[data-po="file"]').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      var qMax = (App.meta && App.meta.photoQuality) || 800;
+      Img.load(f, qMax).then(function (res) {
+        st.photo = res.enc.img;
+        st.thumb = res.enc.thumb;
+        renderPrev();
+      }).catch(function (err) { UI.toast(err.message || '사진을 읽지 못했어요.', { error: true }); });
+    });
+
+    r.querySelector('[data-po="q"]').addEventListener('input', function (e) {
+      st.q = e.target.value;
+      renderTags();
+    });
+
+    r.addEventListener('click', function (e) {
+      var rm = e.target.closest('[data-po-rm]');
+      if (rm) {
+        st.taggedIds = st.taggedIds.filter(function (id) { return id !== rm.dataset.poRm; });
+        renderTags();
+        return;
+      }
+      var tg = e.target.closest('[data-po-toggle]');
+      if (tg) {
+        var tid = tg.dataset.poToggle;
+        var idx = st.taggedIds.indexOf(tid);
+        if (idx >= 0) st.taggedIds.splice(idx, 1);
+        else st.taggedIds.push(tid);
+        renderTags();
+        return;
+      }
+      if (e.target.closest('[data-po="cancel"]')) {
+        sh.close(false);
+        return;
+      }
+      if (e.target.closest('[data-po="save"]')) {
+        if (!st.photo) { UI.toast('코디 사진을 넣어 주세요.', { error: true }); return; }
+        var now = Date.now();
+        var rec = {
+          id: (existing && existing.id) || DB.uid('of'),
+          kind: 'photo',
+          title: (r.querySelector('[data-po="title"]').value || '').trim() || ('사진 코디 ' + UI.fmtDate(now)),
+          memo: (r.querySelector('[data-po="memo"]').value || '').trim(),
+          photo: st.photo,
+          thumb: st.thumb,
+          taggedIds: st.taggedIds,
+          ratio: '3:4',
+          bgColor: '#F5F5F5',
+          bgTransparent: false,
+          items: [],
+          device: (existing && existing.device) || (App.meta && App.meta.device) || DB.guessDevice(),
+          createdAt: (existing && existing.createdAt) || now,
+          updatedAt: now
+        };
+        DB.put('outfits', rec).then(App.refresh).then(function () {
+          UI.toast(existing ? '사진 코디를 수정했어요.' : '사진 코디를 저장했어요.');
+          sh.close(false);
+        }).catch(function (err) { UI.toast(err.message || '저장에 실패했어요.', { error: true }); });
+      }
+    });
+
+    renderPrev();
+    renderTags();
   }
 
   /* =================== 코디 캔버스 편집기 =================== */
