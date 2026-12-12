@@ -59,7 +59,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; min-height: 100%; background: var(--bg); color: var(--ink); }
-html.no-scroll, html.no-scroll body { overflow: hidden; height: 100dvh; }
+html.no-scroll, html.no-scroll body { overflow: hidden; }
 body {
   font-family: "SUIT", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
   font-size: 15px;
@@ -1375,8 +1375,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       setTimeout(function () { if (api.el.parentNode) api.el.parentNode.removeChild(api.el); }, 260);
       if (!stack.length && !document.querySelector('.bg-editor:not([hidden])')) {
         document.documentElement.classList.remove('no-scroll');
-        var y = savedScrollY;
-        requestAnimationFrame(function () { window.scrollTo(0, y); });
+        window.scrollTo(0, savedScrollY);
       }
       if (api.onClose) api.onClose();
       return wait.then(function () { return true; });
