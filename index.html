@@ -7,52 +7,52 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="내 옷장">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="theme-color" content="#F6F3EC" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1B1A17" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0E0E0E" media="(prefers-color-scheme: dark)">
   <title>내 옷장</title>
   <style>
-/* 내 옷장 — 모바일 퍼스트, 라이트/다크 */
+/* 내 옷장 — 1번 모던 미니멀 (무신사/29CM 감성), 라이트/다크 */
 :root {
-  --bg: #F6F3EC;
+  --bg: #FFFFFF;
   --card: #FFFFFF;
-  --ink: #2A2823;
-  --ink-2: #5D584F;
-  --ink-3: #8D877B;
-  --line: rgba(42, 40, 35, .1);
-  --accent: #5F7A61;
+  --ink: #111111;
+  --ink-2: #555555;
+  --ink-3: #8E8E8E;
+  --line: #E8E8E8;
+  --accent: #111111;
   --accent-ink: #FFFFFF;
-  --accent-soft: rgba(95, 122, 97, .14);
-  --danger: #C54B3E;
-  --danger-soft: rgba(197, 75, 62, .14);
-  --warn-soft: rgba(224, 165, 38, .18);
-  --checker-a: #EEECE6;
-  --checker-b: #DFDCD4;
-  --radius: 16px;
-  --shadow: 0 2px 10px rgba(42, 40, 35, .06);
+  --accent-soft: rgba(17, 17, 17, .08);
+  --danger: #D93025;
+  --danger-soft: rgba(217, 48, 37, .12);
+  --warn-soft: #F6F6F6;
+  --checker-a: #F5F5F5;
+  --checker-b: #EAEAEA;
+  --radius: 8px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .04);
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
   --sal: env(safe-area-inset-left, 0px);
   --sar: env(safe-area-inset-right, 0px);
-  --tabbar-h: 62px;
+  --tabbar-h: 60px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1B1A17;
-    --card: #262420;
-    --ink: #F2EFE9;
-    --ink-2: #BEB9AF;
-    --ink-3: #8A8479;
-    --line: rgba(242, 239, 233, .12);
-    --accent: #7FA081;
-    --accent-ink: #111511;
-    --accent-soft: rgba(127, 160, 129, .2);
-    --danger: #E66B5E;
-    --danger-soft: rgba(230, 107, 94, .2);
-    --warn-soft: rgba(224, 165, 38, .22);
-    --checker-a: #2E2C28;
-    --checker-b: #3A3832;
-    --shadow: 0 2px 12px rgba(0, 0, 0, .28);
+    --bg: #0E0E0E;
+    --card: #171717;
+    --ink: #F5F5F5;
+    --ink-2: #B0B0B0;
+    --ink-3: #7A7A7A;
+    --line: #282828;
+    --accent: #FFFFFF;
+    --accent-ink: #111111;
+    --accent-soft: rgba(255, 255, 255, .12);
+    --danger: #FF5C52;
+    --danger-soft: rgba(255, 92, 82, .18);
+    --warn-soft: #1E1E1E;
+    --checker-a: #1F1F1F;
+    --checker-b: #2A2A2A;
+    --shadow: none;
   }
 }
 
@@ -158,9 +158,9 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 .chips--x::-webkit-scrollbar { display: none; }
 .chip {
   flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
-  min-height: 44px; padding: 0 14px; border-radius: 999px;
+  min-height: 40px; padding: 0 13px; border-radius: 6px;
   border: 1px solid var(--line); background: var(--card); color: var(--ink-2);
-  font-weight: 600; font-size: 14px; white-space: nowrap;
+  font-weight: 600; font-size: 13px; white-space: nowrap;
 }
 .chip.is-on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .chip__n { font-weight: 500; opacity: .65; margin-left: 2px; }
@@ -202,32 +202,31 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 }
 .tabbar__btn.is-active { color: var(--accent); }
 
-/* 그리드 & 타일 */
-.grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
+/* 그리드 & 룩북 카드 */
+.grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); }
 @media (max-width: 599px) {
-  .grid { grid-template-columns: repeat(3, 1fr); }
-}
-@media (max-width: 359px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
 }
 .tile {
-  position: relative; aspect-ratio: 1 / 1; width: 100%; border: 0; padding: 0;
-  border-radius: var(--radius); overflow: hidden; background: var(--card); box-shadow: var(--shadow);
+  position: relative; width: 100%; border: 1px solid var(--line); padding: 0;
+  border-radius: var(--radius); overflow: hidden; background: var(--card); text-align: left;
+  display: flex; flex-direction: column;
 }
-.tile.is-sel { box-shadow: 0 0 0 3px var(--accent); }
-.tile img { width: 100%; height: 100%; object-fit: cover; }
-.tile.checker img { object-fit: contain; padding: 4px; }
+.tile.is-sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.tile__media {
+  position: relative; width: 100%; aspect-ratio: 1 / 1; background: var(--checker-a); overflow: hidden;
+}
+.tile__media img { width: 100%; height: 100%; object-fit: cover; }
+.tile__media.checker img { object-fit: contain; padding: 6px; }
 .tile__dot {
-  position: absolute; right: 8px; top: 8px; width: 12px; height: 12px;
-  border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .9), 0 1px 3px rgba(0, 0, 0, .3);
+  position: absolute; right: 8px; top: 8px; width: 11px; height: 11px;
+  border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .95), 0 1px 2px rgba(0, 0, 0, .25);
 }
-.tile__fav { position: absolute; left: 7px; top: 4px; color: #E0A526; font-size: 16px; text-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
-.tile__cap {
-  position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 8px 6px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, .62));
-  color: #fff; font-size: 12px; font-weight: 700; text-align: left;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
+.tile__fav { position: absolute; left: 7px; top: 4px; color: #E0A526; font-size: 15px; text-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+.tile__info { padding: 9px 10px 10px; display: flex; flex-direction: column; gap: 2px; background: var(--card); }
+.tile__brand { font-size: 11px; font-weight: 800; letter-spacing: .03em; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile__name { font-size: 13px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile__loc { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 빈 상태 */
 .empty { text-align: center; padding: 48px 20px; color: var(--ink-2); }
@@ -2600,11 +2599,17 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       }).join('') + '</ul>';
     } else {
       box.innerHTML = '<div class="grid">' + list.map(function (it) {
-        return '<button type="button" class="tile' + (it.isCutout ? ' checker' : '') + (it.id === state.selId ? ' is-sel' : '') + '" data-item-id="' + esc(it.id) + '">' +
-          thumbHTML(it) +
-          (it.favorite ? '<span class="tile__fav" aria-label="즐겨찾기">★</span>' : '') +
-          (it.colorHex ? '<span class="tile__dot" style="background:' + esc(it.colorHex) + '"></span>' : '') +
-          '<span class="tile__cap">' + esc(title(it)) + '</span>' +
+        return '<button type="button" class="tile' + (it.id === state.selId ? ' is-sel' : '') + '" data-item-id="' + esc(it.id) + '">' +
+          '<div class="tile__media' + (it.isCutout ? ' checker' : '') + '">' +
+            thumbHTML(it) +
+            (it.favorite ? '<span class="tile__fav" aria-label="즐겨찾기">★</span>' : '') +
+            (it.colorHex ? '<span class="tile__dot" style="background:' + esc(it.colorHex) + '"></span>' : '') +
+          '</div>' +
+          '<div class="tile__info">' +
+            '<span class="tile__brand">' + esc(it.brand || it.category) + '</span>' +
+            '<span class="tile__name">' + esc(title(it)) + '</span>' +
+            (it.location ? '<span class="tile__loc">' + esc(it.location) + '</span>' : '') +
+          '</div>' +
         '</button>';
       }).join('') + '</div>';
     }
