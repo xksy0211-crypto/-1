@@ -1,5 +1,5 @@
 /* 내 옷장 — 오프라인 캐시 (같은 출처 정적 파일만, 외부 요청 없음) */
-var CACHE = 'naeotjang-v4';
+var CACHE = 'naeotjang-v5';
 var ASSETS = [
   './',
   './index.html'
