@@ -2363,7 +2363,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 
   var esc = UI.esc;
   var root = null;
-  var state = { q: '', cat: 'ALL', view: 'grid', cols: 2, selId: null };
+  var state = { q: '', cat: 'ALL', brand: 'ALL', loc: 'ALL', filterTab: 'cat', view: 'grid', cols: 2, selId: null };
   var detailSheet = null;
   var DAY = 86400000;
 
@@ -2404,6 +2404,8 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     return items.filter(function (it) {
       if (state.cat === 'FAV' && !it.favorite) return false;
       if (state.cat !== 'ALL' && state.cat !== 'FAV' && it.category !== state.cat) return false;
+      if (state.brand !== 'ALL' && (it.brand || '') !== state.brand) return false;
+      if (state.loc !== 'ALL' && (it.location || '') !== state.loc) return false;
       if (!terms.length) return true;
       var hay = [it.name, it.brand, it.memo, it.location, it.colorName, it.category].join(' ').toLowerCase();
       return terms.every(function (t) { return hay.indexOf(t) >= 0; });
@@ -2579,32 +2581,109 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     return chips.concat(rest);
   }
 
+  function getBrandChips() {
+    var items = App.items || [];
+    var counts = {};
+    items.forEach(function (it) {
+      if (it.brand) counts[it.brand] = (counts[it.brand] || 0) + 1;
+    });
+    var rest = Object.keys(counts).sort(function (a, b) { return a.localeCompare(b, 'ko'); }).map(function (b) {
+      return { k: b, label: b, n: counts[b] };
+    });
+    return [{ k: 'ALL', label: '전체 브랜드', n: items.length }].concat(rest);
+  }
+
+  function getLocChips() {
+    var items = App.items || [];
+    var counts = {};
+    items.forEach(function (it) {
+      if (it.location) counts[it.location] = (counts[it.location] || 0) + 1;
+    });
+    var rest = Object.keys(counts).sort(function (a, b) { return a.localeCompare(b, 'ko'); }).map(function (l) {
+      return { k: l, label: l, n: counts[l] };
+    });
+    return [{ k: 'ALL', label: '전체 위치', n: items.length }].concat(rest);
+  }
+
   function renderCats() {
     var btn = root.querySelector('[data-c="cat-open"]');
     if (!btn) return;
-    var chips = getCatChips();
-    var cur = chips.find(function (c) { return c.k === state.cat; }) || chips[0];
-    btn.innerHTML = esc(cur.label) + '<span class="chip__n">' + cur.n + '</span> <span style="font-size:11px;opacity:.7">▾</span>';
+    var parts = [];
+    if (state.cat === 'FAV') parts.push('★ 즐겨찾기');
+    else if (state.cat !== 'ALL') parts.push(state.cat);
+    if (state.brand !== 'ALL') parts.push(state.brand);
+    if (state.loc !== 'ALL') parts.push(state.loc);
+    var label = parts.length ? parts.join(' · ') : '전체';
+    var n = filtered().length;
+    btn.innerHTML = esc(label) + '<span class="chip__n">' + n + '</span> <span style="font-size:11px;opacity:.7">▾</span>';
   }
 
   function openCatPicker() {
-    var chips = getCatChips();
     var sh = UI.sheet({
-      title: '옷 종류 선택',
-      content: '<div class="chips" data-cp="box">' + chips.map(function (c) {
-        return '<button type="button" class="chip' + (state.cat === c.k ? ' is-on' : '') + '" data-cat="' + esc(c.k) + '">' +
+      title: '분류 필터',
+      content:
+        '<div data-fp="root">' +
+          '<div class="seg seg--full" style="margin-bottom:14px" data-fp="tabs">' +
+            '<button type="button" class="seg__btn" data-ftab="cat">종류별</button>' +
+            '<button type="button" class="seg__btn" data-ftab="brand">브랜드별</button>' +
+            '<button type="button" class="seg__btn" data-ftab="loc">위치별</button>' +
+          '</div>' +
+          '<div class="chips" data-fp="chips"></div>' +
+          '<div class="editor__foot">' +
+            '<button type="button" class="btn btn--ghost" data-fp="reset">초기화</button>' +
+            '<button type="button" class="btn btn--primary" style="flex:1" data-fp="done"></button>' +
+          '</div>' +
+        '</div>'
+    });
+
+    function draw() {
+      var r = sh.body.querySelector('[data-fp="root"]');
+      r.querySelectorAll('[data-ftab]').forEach(function (b) {
+        b.classList.toggle('is-on', b.dataset.ftab === state.filterTab);
+      });
+      var chips, activeVal;
+      if (state.filterTab === 'brand') { chips = getBrandChips(); activeVal = state.brand; }
+      else if (state.filterTab === 'loc') { chips = getLocChips(); activeVal = state.loc; }
+      else { chips = getCatChips(); activeVal = state.cat; }
+
+      r.querySelector('[data-fp="chips"]').innerHTML = chips.map(function (c) {
+        return '<button type="button" class="chip' + (activeVal === c.k ? ' is-on' : '') + '" data-fval="' + esc(c.k) + '">' +
           esc(c.label) + '<span class="chip__n">' + c.n + '</span>' +
         '</button>';
-      }).join('') + '</div>'
-    });
+      }).join('');
+
+      r.querySelector('[data-fp="done"]').textContent = filtered().length + '벌 보기';
+    }
+
     sh.body.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-cat]');
-      if (!b) return;
-      state.cat = b.dataset.cat;
-      renderCats();
-      renderList();
-      sh.close(false);
+      var tb = e.target.closest('[data-ftab]');
+      if (tb) { state.filterTab = tb.dataset.ftab; draw(); return; }
+      var vb = e.target.closest('[data-fval]');
+      if (vb) {
+        var v = vb.dataset.fval;
+        if (state.filterTab === 'brand') state.brand = v;
+        else if (state.filterTab === 'loc') state.loc = v;
+        else state.cat = v;
+        renderCats();
+        renderList();
+        draw();
+        return;
+      }
+      if (e.target.closest('[data-fp="reset"]')) {
+        state.cat = 'ALL';
+        state.brand = 'ALL';
+        state.loc = 'ALL';
+        renderCats();
+        renderList();
+        draw();
+        return;
+      }
+      if (e.target.closest('[data-fp="done"]')) {
+        sh.close(false);
+      }
     });
+
+    draw();
   }
 
   function renderViewToggle() {
