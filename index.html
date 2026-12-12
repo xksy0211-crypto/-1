@@ -203,10 +203,19 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 .tabbar__btn.is-active { color: var(--accent); }
 
 /* 그리드 & 룩북 카드 */
-.grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); }
-@media (max-width: 599px) {
-  .grid { grid-template-columns: repeat(2, 1fr); }
-}
+.grid { display: grid; gap: 10px; grid-template-columns: repeat(2, 1fr); }
+.grid--2 { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.grid--3 { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.grid--4 { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.grid--3 .tile__info { padding: 6px 7px 7px; }
+.grid--3 .tile__brand { font-size: 10px; }
+.grid--3 .tile__name { font-size: 12px; }
+.grid--3 .tile__loc { font-size: 10px; }
+.grid--4 .tile__info { padding: 5px 5px 6px; }
+.grid--4 .tile__brand { font-size: 9px; }
+.grid--4 .tile__name { font-size: 11px; }
+.grid--4 .tile__loc { display: none; }
+.listbar__right { display: flex; align-items: center; gap: 6px; }
 .tile {
   position: relative; width: 100%; border: 1px solid var(--line); padding: 0;
   border-radius: var(--radius); overflow: hidden; background: var(--card); text-align: left;
@@ -2348,7 +2357,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 
   var esc = UI.esc;
   var root = null;
-  var state = { q: '', cat: 'ALL', view: 'grid', selId: null };
+  var state = { q: '', cat: 'ALL', view: 'grid', cols: 2, selId: null };
   var detailSheet = null;
   var DAY = 86400000;
 
@@ -2398,6 +2407,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
   function init(el) {
     root = el;
     if (App.meta && App.meta.viewMode) state.view = App.meta.viewMode;
+    if (App.meta && App.meta.gridCols) state.cols = App.meta.gridCols;
     root.innerHTML =
       '<div class="closet">' +
         '<div class="closet__main">' +
@@ -2416,13 +2426,20 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
           '<div class="chips chips--x" data-c="cats" role="tablist" aria-label="종류 필터"></div>' +
           '<div class="listbar">' +
             '<span class="listbar__count" data-c="count"></span>' +
-            '<div class="seg seg--sm" role="group" aria-label="보기 방식">' +
-              '<button type="button" class="seg__btn seg__btn--icon" data-c="view" data-v="grid" aria-label="그리드 보기">' +
-                '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>' +
-              '</button>' +
-              '<button type="button" class="seg__btn seg__btn--icon" data-c="view" data-v="list" aria-label="리스트 보기">' +
-                '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>' +
-              '</button>' +
+            '<div class="listbar__right">' +
+              '<div class="seg seg--sm" data-c="cols-wrap" role="group" aria-label="한 줄 개수">' +
+                '<button type="button" class="seg__btn" data-c="cols" data-n="2">2열</button>' +
+                '<button type="button" class="seg__btn" data-c="cols" data-n="3">3열</button>' +
+                '<button type="button" class="seg__btn" data-c="cols" data-n="4">4열</button>' +
+              '</div>' +
+              '<div class="seg seg--sm" role="group" aria-label="보기 방식">' +
+                '<button type="button" class="seg__btn seg__btn--icon" data-c="view" data-v="grid" aria-label="그리드 보기">' +
+                  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>' +
+                '</button>' +
+                '<button type="button" class="seg__btn seg__btn--icon" data-c="view" data-v="list" aria-label="리스트 보기">' +
+                  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>' +
+                '</button>' +
+              '</div>' +
             '</div>' +
           '</div>' +
           '<div data-c="list"></div>' +
@@ -2450,6 +2467,14 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       if (catBtn) {
         state.cat = catBtn.dataset.cat;
         renderCats();
+        renderList();
+        return;
+      }
+      var cBtn = e.target.closest('[data-c="cols"]');
+      if (cBtn) {
+        state.cols = Number(cBtn.dataset.n) || 2;
+        DB.setMeta('gridCols', state.cols);
+        renderViewToggle();
         renderList();
         return;
       }
@@ -2485,6 +2510,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
   function render() {
     if (!root) return;
     if (App.meta && App.meta.viewMode) state.view = App.meta.viewMode;
+    if (App.meta && App.meta.gridCols) state.cols = App.meta.gridCols;
     renderSummary();
     renderBanners();
     renderCats();
@@ -2554,6 +2580,11 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     root.querySelectorAll('[data-c="view"]').forEach(function (b) {
       b.classList.toggle('is-on', b.dataset.v === state.view);
     });
+    var cw = root.querySelector('[data-c="cols-wrap"]');
+    if (cw) cw.hidden = (state.view !== 'grid');
+    root.querySelectorAll('[data-c="cols"]').forEach(function (b) {
+      b.classList.toggle('is-on', Number(b.dataset.n) === state.cols);
+    });
   }
 
   function renderList() {
@@ -2598,7 +2629,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
         '</button></li>';
       }).join('') + '</ul>';
     } else {
-      box.innerHTML = '<div class="grid">' + list.map(function (it) {
+      box.innerHTML = '<div class="grid grid--' + state.cols + '">' + list.map(function (it) {
         return '<button type="button" class="tile' + (it.id === state.selId ? ' is-sel' : '') + '" data-item-id="' + esc(it.id) + '">' +
           '<div class="tile__media' + (it.isCutout ? ' checker' : '') + '">' +
             thumbHTML(it) +
