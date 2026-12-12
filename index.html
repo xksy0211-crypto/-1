@@ -2225,68 +2225,83 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       e.preventDefault();
       save();
     });
+    r.querySelector('[data-f="submit"]').addEventListener('click', function (e) {
+      e.preventDefault();
+      save();
+    });
   }
 
   function save() {
     if (!current || current.saving) return;
-    var e = activeEntry();
-    var noPhotoEdit = !e && current.item && !current.item.img;
-    if (!e && !noPhotoEdit) {
-      UI.toast('사진을 넣어 주세요.', { error: true });
-      current.root.querySelector('.dropzone').focus();
-      return;
-    }
-    if (!e) e = { enc: { img: '', thumb: '' }, isCutout: false };
-    if (!current.category) {
-      UI.toast('종류를 골라 주세요.', { error: true });
-      return;
-    }
-
-    current.saving = true;
-    var now = Date.now();
-    var isEdit = !!current.item;
-    var rec = {
-      id: isEdit ? current.item.id : DB.uid('it'),
-      img: e.enc.img,
-      thumb: e.enc.thumb,
-      isCutout: !!e.isCutout,
-      name: getVal('name'),
-      brand: getVal('brand'),
-      colorHex: current.hasColor ? getVal('colorHex') : '',
-      colorName: getVal('colorName'),
-      category: current.category,
-      memo: getVal('memo'),
-      location: getVal('location'),
-      favorite: current.root.querySelector('[data-f="favorite"]').checked,
-      device: (isEdit && current.item.device) || (App.meta && App.meta.device) || DB.guessDevice(),
-      createdAt: (isEdit && current.item.createdAt) || now,
-      updatedAt: now
-    };
-
-    App.lastCategory = rec.category;
-
-    DB.put('items', rec).then(function () {
-      return App.refresh();
-    }).then(function () {
-      if (!current) return;
-      current.saving = false;
-      if (current.onSaved) current.onSaved(rec);
-      if (!isEdit && current.queue.length > 1) {
-        current.queue.splice(current.idx, 1);
-        if (current.idx >= current.queue.length) current.idx = 0;
-        resetFieldsForNext();
-        renderPhoto();
-        current.initial = snapshot();
-        UI.toast('저장했어요! 남은 사진 ' + current.queue.length + '장');
-      } else {
-        UI.toast(isEdit ? '수정했어요.' : '옷장에 등록했어요.');
-        current.initial = snapshot();
-        current.sheet.close(false);
+    try {
+      var e = activeEntry();
+      var noPhotoEdit = !e && current.item && !current.item.img;
+      if (!e && !noPhotoEdit) {
+        UI.toast('사진을 넣어 주세요.', { error: true });
+        current.root.querySelector('.dropzone').focus();
+        return;
       }
-    }).catch(function (err) {
+      if (!e) e = { enc: { img: '', thumb: '' }, isCutout: false };
+      if (!current.category) {
+        UI.toast('종류를 골라 주세요.', { error: true });
+        return;
+      }
+
+      current.saving = true;
+      var btn = current.root.querySelector('[data-f="submit"]');
+      var origLabel = btn ? btn.textContent : '저장';
+      if (btn) { btn.disabled = true; btn.textContent = '저장 중...'; }
+
+      var now = Date.now();
+      var isEdit = !!current.item;
+      var rec = {
+        id: isEdit ? current.item.id : DB.uid('it'),
+        img: e.enc.img,
+        thumb: e.enc.thumb,
+        isCutout: !!e.isCutout,
+        name: getVal('name'),
+        brand: getVal('brand'),
+        colorHex: current.hasColor ? getVal('colorHex') : '',
+        colorName: getVal('colorName'),
+        category: current.category,
+        memo: getVal('memo'),
+        location: getVal('location'),
+        favorite: current.root.querySelector('[data-f="favorite"]').checked,
+        device: (isEdit && current.item.device) || (App.meta && App.meta.device) || DB.guessDevice(),
+        createdAt: (isEdit && current.item.createdAt) || now,
+        updatedAt: now
+      };
+
+      App.lastCategory = rec.category;
+
+      DB.put('items', rec).then(function () {
+        return App.refresh();
+      }).then(function () {
+        if (!current) return;
+        current.saving = false;
+        if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+        if (current.onSaved) current.onSaved(rec);
+        if (!isEdit && current.queue.length > 1) {
+          current.queue.splice(current.idx, 1);
+          if (current.idx >= current.queue.length) current.idx = 0;
+          resetFieldsForNext();
+          renderPhoto();
+          current.initial = snapshot();
+          UI.toast('저장했어요! 남은 사진 ' + current.queue.length + '장');
+        } else {
+          UI.toast(isEdit ? '수정했어요.' : '옷장에 등록했어요.');
+          current.initial = snapshot();
+          current.sheet.close(false);
+        }
+      }).catch(function (err) {
+        if (current) current.saving = false;
+        if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+        UI.toast((err && err.message) || '저장에 실패했어요.', { error: true });
+      });
+    } catch (err) {
       if (current) current.saving = false;
-      UI.toast(err.message || '저장에 실패했어요.', { error: true });
-    });
+      UI.toast((err && err.message) || '저장 중 오류가 발생했어요.', { error: true });
+    }
   }
 
   function resetFieldsForNext() {
