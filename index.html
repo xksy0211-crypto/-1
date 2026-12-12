@@ -1294,6 +1294,7 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
   var stack = [];
   var ignorePop = 0;
   var backWaiters = [];
+  var savedScrollY = 0;
 
   function waitBack() {
     return new Promise(function (resolve) {
@@ -1324,7 +1325,10 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     else if (opts.content instanceof Node) body.appendChild(opts.content);
 
     document.body.appendChild(wrap);
-    document.documentElement.classList.add('no-scroll');
+    if (!document.documentElement.classList.contains('no-scroll')) {
+      savedScrollY = window.scrollY || window.pageYOffset || 0;
+      document.documentElement.classList.add('no-scroll');
+    }
 
     var api = {
       el: wrap,
@@ -1371,6 +1375,8 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
       setTimeout(function () { if (api.el.parentNode) api.el.parentNode.removeChild(api.el); }, 260);
       if (!stack.length && !document.querySelector('.bg-editor:not([hidden])')) {
         document.documentElement.classList.remove('no-scroll');
+        var y = savedScrollY;
+        requestAnimationFrame(function () { window.scrollTo(0, y); });
       }
       if (api.onClose) api.onClose();
       return wait.then(function () { return true; });
