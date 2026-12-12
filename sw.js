@@ -1,19 +1,8 @@
 /* 내 옷장 — 오프라인 캐시 (같은 출처 정적 파일만, 외부 요청 없음) */
-var CACHE = 'naeotjang-v1';
+var CACHE = 'naeotjang-v2';
 var ASSETS = [
   './',
-  './index.html',
-  './css/style.css',
-  './js/db.js',
-  './js/image.js',
-  './js/ui.js',
-  './js/bgremove.js',
-  './js/editor.js',
-  './js/closet.js',
-  './js/outfit.js',
-  './js/backup.js',
-  './js/settings.js',
-  './js/app.js'
+  './index.html'
 ];
 
 self.addEventListener('install', function (e) {
