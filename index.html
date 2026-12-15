@@ -3094,6 +3094,8 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
 
   function openPhotoOutfit(existing) {
     var st = {
+      canvas: null,
+      isCutout: !!(existing && existing.isCutout),
       photo: (existing && existing.photo) || '',
       thumb: (existing && existing.thumb) || '',
       taggedIds: (existing && existing.taggedIds) ? existing.taggedIds.slice() : [],
@@ -3107,10 +3109,13 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
         '<div data-po="root">' +
           '<div class="field">' +
             '<label class="field__label">코디 사진<span class="field__req">*</span></label>' +
-            '<div class="dropzone">' +
+            '<div class="dropzone" tabindex="0" data-po="drop">' +
               '<div class="dropzone__preview" data-po="preview" hidden></div>' +
+              '<p class="help" style="margin:0">여기를 길게 눌러 붙여넣거나(Ctrl+V), 아래 버튼으로 사진을 넣으세요.</p>' +
               '<div class="dropzone__btns">' +
+                '<button type="button" class="btn btn--sm" data-po="paste">붙여넣기</button>' +
                 '<label class="btn btn--sm file-btn">사진첩에서 선택<input type="file" accept="image/*" data-po="file"></label>' +
+                '<button type="button" class="btn btn--sm" data-po="bgremove" hidden>배경 지우기</button>' +
               '</div>' +
             '</div>' +
             '<p class="help" data-po="size"></p>' +
@@ -3133,20 +3138,59 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
             '<button type="button" class="btn btn--ghost" data-po="cancel">취소</button>' +
             '<button type="button" class="btn btn--primary" style="flex:1" data-po="save">' + (existing ? '수정 저장' : '코디 저장') + '</button>' +
           '</div>' +
-        '</div>'
+        '</div>',
+      onClose: function () {
+        document.removeEventListener('paste', onPoPaste, true);
+      }
     });
 
     var r = sh.body.querySelector('[data-po="root"]');
 
+    function loadPhotoBlob(blob) {
+      if (!blob) return;
+      var qMax = (App.meta && App.meta.photoQuality) || 800;
+      Img.load(blob, qMax).then(function (res) {
+        st.canvas = res.canvas;
+        st.isCutout = res.isCutout;
+        st.photo = res.enc.img;
+        st.thumb = res.enc.thumb;
+        renderPrev();
+      }).catch(function (err) { UI.toast(err.message || '사진을 읽지 못했어요.', { error: true }); });
+    }
+
+    function onPoPaste(e) {
+      if (!e.clipboardData || !e.clipboardData.items) return;
+      var items = e.clipboardData.items;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image/') === 0) {
+          var f = items[i].getAsFile();
+          if (f) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            loadPhotoBlob(f);
+            return;
+          }
+        }
+      }
+    }
+    document.addEventListener('paste', onPoPaste, true);
+
+    if (st.photo) {
+      Img.canvasFromDataUrl(st.photo).then(function (cv) { st.canvas = cv; renderPrev(); }).catch(function () { /* noop */ });
+    }
+
     function renderPrev() {
       var prev = r.querySelector('[data-po="preview"]');
       var sz = r.querySelector('[data-po="size"]');
+      var bgBtn = r.querySelector('[data-po="bgremove"]');
       if (!st.photo) {
-        prev.hidden = true; prev.innerHTML = ''; sz.textContent = '';
+        prev.hidden = true; prev.innerHTML = ''; sz.textContent = ''; bgBtn.hidden = true;
         return;
       }
       prev.hidden = false;
+      prev.className = 'dropzone__preview' + (st.isCutout ? ' checker' : '');
       prev.innerHTML = '<img src="' + st.photo + '" alt="코디 사진">';
+      bgBtn.hidden = !st.canvas || !!st.isCutout;
       sz.textContent = '이 사진 ' + Img.formatBytes(Img.dataUrlBytes(st.photo)) + '로 저장됩니다';
     }
 
@@ -3182,13 +3226,45 @@ body[data-tab="outfits"] .app, body[data-tab="settings"] .app {
     r.querySelector('[data-po="file"]').addEventListener('change', function (e) {
       var f = e.target.files && e.target.files[0];
       e.target.value = '';
-      if (!f) return;
+      if (f) loadPhotoBlob(f);
+    });
+
+    r.querySelector('[data-po="paste"]').addEventListener('click', function () {
+      if (!navigator.clipboard || !navigator.clipboard.read) {
+        UI.toast('점선 영역을 길게 눌러 "붙여넣기"를 선택해 주세요.');
+        return;
+      }
+      navigator.clipboard.read().then(function (items) {
+        for (var i = 0; i < items.length; i++) {
+          var t = items[i].types.find(function (x) { return x.indexOf('image/') === 0; });
+          if (t) return items[i].getType(t).then(loadPhotoBlob);
+        }
+        UI.toast('클립보드에 사진이 없어요.');
+      }).catch(function () {
+        UI.toast('점선 영역을 길게 눌러 "붙여넣기"를 선택해 주세요.');
+      });
+    });
+
+    r.querySelector('[data-po="bgremove"]').addEventListener('click', function () {
+      if (!st.canvas) return;
       var qMax = (App.meta && App.meta.photoQuality) || 800;
-      Img.load(f, qMax).then(function (res) {
-        st.photo = res.enc.img;
-        st.thumb = res.enc.thumb;
+      BgRemover.open(st.canvas, function (result) {
+        st.canvas = result;
+        st.isCutout = true;
+        var enc = Img.encode(result, true, qMax);
+        st.photo = enc.img;
+        st.thumb = enc.thumb;
         renderPrev();
-      }).catch(function (err) { UI.toast(err.message || '사진을 읽지 못했어요.', { error: true }); });
+      });
+    });
+
+    var drop = r.querySelector('[data-po="drop"]');
+    drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('is-drag'); });
+    drop.addEventListener('dragleave', function () { drop.classList.remove('is-drag'); });
+    drop.addEventListener('drop', function (e) {
+      e.preventDefault();
+      drop.classList.remove('is-drag');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) loadPhotoBlob(e.dataTransfer.files[0]);
     });
 
     r.querySelector('[data-po="q"]').addEventListener('input', function (e) {
